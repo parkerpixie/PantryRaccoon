@@ -238,7 +238,7 @@
       }else if(removeZine){
         nextZine='';
       }else if(newPath){
-        nextZine=/^https?:\/\//i.test(newPath)||newPath.startsWith('/')||newPath.startsWith('pancoon-private://')
+        nextZine=/^https?:\/\//i.test(newPath)||newPath.startsWith('/')||newPath.startsWith('pancoon-private://')||newPath.startsWith('pancoon-shared://')
           ?newPath :newPath.startsWith('assets/')?'/'+newPath:'/assets/'+newPath;
       }
 
@@ -248,11 +248,13 @@
       recipe.totalMinutes=recipe.prepMinutes+recipe.cookMinutes||existing?.totalMinutes||0;
       state.recipes=[recipe,...state.recipes.filter(r=>r.id!==recipe.id)];
       save();
-      if(nextZine)zines[id]=nextZine;else delete zines[id];
-      localStorage.setItem('pantry-raccoon:recipe-zines:v1',JSON.stringify(zines));
+      if(nextZine!==previousZine){
+        if(nextZine)zines[id]=nextZine;else delete zines[id];
+        localStorage.setItem('pantry-raccoon:recipe-zines:v1',JSON.stringify(zines));
+      }
 
       // Retire old blobs only after the recipe and new zine reference are safely saved.
-      if(store?.isLocal(previousZine)&&previousZine!==nextZine){
+      if(store?.isLocal(previousZine)&&!store.isLocal(nextZine)){
         try{await store.remove(id);}catch(error){console.warn('Old zine cleanup deferred:',error);}
       }
       form.closest('dialog').close();
