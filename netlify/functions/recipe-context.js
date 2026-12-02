@@ -26,8 +26,8 @@ function parseDuration(value) {
   if (!value) return null;
   if (Number.isFinite(Number(value))) return Number(value);
   const text = String(value).trim();
-  const iso = text.match(/^P(?:\d+D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
-  if (iso) return (Number(iso[1]) || 0) * 60 + (Number(iso[2]) || 0) + Math.round((Number(iso[3]) || 0) / 60);
+  const iso = text.match(/^P(?:0Y)?(?:0M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i);
+  if (iso) return (Number(iso[1]) || 0) * 1440 + (Number(iso[2]) || 0) * 60 + (Number(iso[3]) || 0) + Math.round((Number(iso[4]) || 0) / 60);
   const hours = text.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)/i);
   const minutes = text.match(/(\d+)\s*(?:minutes?|mins?)/i);
   if (hours || minutes) return Math.round((Number(hours?.[1]) || 0) * 60 + (Number(minutes?.[1]) || 0));
@@ -108,6 +108,16 @@ function metaContent(html, property) {
   return '';
 }
 
+function publicImageUrl(value, sourceUrl) {
+  if (!value) return '';
+  try {
+    const url = new URL(value, sourceUrl);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch (_) {
+    return '';
+  }
+}
+
 function structuredRecipe(html, sourceUrl, fallbackName) {
   const scripts = [...html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
   let recipe = null;
@@ -142,7 +152,7 @@ function structuredRecipe(html, sourceUrl, fallbackName) {
     cookMinutes,
     totalMinutes,
     servings: decodeHtmlEntities(servings),
-    imageUrl,
+    imageUrl: publicImageUrl(imageUrl || metaContent(html, 'og:image'), sourceUrl),
     sourceUrl,
     importMethod: 'structured'
   };
@@ -151,6 +161,7 @@ function structuredRecipe(html, sourceUrl, fallbackName) {
 function cleanMarkdownLine(line) {
   return String(line || '')
     .replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)/, '')
+    .replace(/^\[[ xX]\]\s+/, '')
     .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
     .replace(/[*_`#]/g, '')
     .replace(/\s+/g, ' ')
@@ -166,7 +177,7 @@ function markdownSection(markdown, names) {
     const heading = line.match(/^#{1,6}\s+(.+)$/);
     if (heading) {
       const title = cleanMarkdownLine(heading[1]).toLowerCase();
-      if (names.some(name => title.includes(name))) {
+      if (names.includes(title.replace(/:$/, ''))) {
         inSection = true;
         continue;
       }
@@ -176,7 +187,8 @@ function markdownSection(markdown, names) {
     if (!line) continue;
     if (/^[-*+]\s+/.test(line) || /^\d+[.)]\s+/.test(line)) {
       const clean = cleanMarkdownLine(line);
-      if (clean) out.push(clean);
+      if (clean && !/^(?:(?:de)?select all$|cook mode\b)/i.test(clean) &&
+          !/^[-*+]\s+\[.+?\]\([^)]+\)\s*$/.test(line)) out.push(clean);
     }
   }
   return out;
@@ -195,29 +207,24 @@ async function readerFallback(target, signal) {
   const markdown = await page.text();
   if (!markdown || markdown.length > 5_000_000) throw new Error('Reader fallback was empty or too large');
 
-  const titleMatch = markdown.match(/^#\s+(.+)$/m) || markdown.match(/^Title:\s*(.+)$/mi);
-  const ingredients = markdownSection(markdown, ['ingredients']);
-  let instructions = markdownSection(markdown, ['directions', 'instructions', 'method', 'preparation']);
+  const titleMatch = /^#\s+(.+)$/m.exec(markdown);
+  const recipeText = titleMatch ? markdown.slice(titleMatch.index) : markdown;
+  const ingredients = markdownSection(recipeText, ['ingredients', 'ingredient list']);
+  const instructions = markdownSection(recipeText, ['directions', 'instructions', 'method', 'preparation']);
+  if (!ingredients.length || !instructions.length) return null;
 
-  if (!instructions.length) {
-    const lines = markdown.split(/\r?\n/);
-    instructions = lines
-      .filter(line => /^\s*\d+[.)]\s+/.test(line))
-      .map(cleanMarkdownLine)
-      .filter(Boolean)
-      .slice(0, 40);
-  }
-
-  if (!ingredients.length) return null;
+  const beforeDirections = recipeText.split(/^#{1,6}\s+(?:directions|instructions|method|preparation):?\s*$/im)[0];
+  const metadata = label => new RegExp(`^\\s*[-*+]\\s+${label}:\\s*([^\\r\\n]+)`, 'im').exec(beforeDirections)?.[1];
+  const photo = /^!\[[^\]]+\]\((https:\/\/[^)\s]+)\)/m.exec(beforeDirections);
   return {
     name: cleanMarkdownLine(titleMatch?.[1] || target.hostname),
     ingredients: ingredients.slice(0, 80),
     instructions: instructions.slice(0, 40),
-    prepMinutes: null,
-    cookMinutes: null,
-    totalMinutes: null,
-    servings: '',
-    imageUrl: '',
+    prepMinutes: parseDuration(metadata('prep')),
+    cookMinutes: parseDuration(metadata('cook')),
+    totalMinutes: parseDuration(metadata('total')),
+    servings: cleanMarkdownLine(metadata('yield') || metadata('servings')),
+    imageUrl: publicImageUrl(photo?.[1], target.href),
     sourceUrl: target.href,
     importMethod: 'reader-fallback'
   };
@@ -257,7 +264,7 @@ exports.handler = async event => {
         const html = await page.text();
         if (html.length > 5_000_000) return response(413, { error: 'That recipe page is too large to parse safely.' });
         const structured = structuredRecipe(html, page.url || target.href, target.hostname);
-        if (structured) return response(200, structured);
+        if (structured?.ingredients.length && structured.instructions.length) return response(200, structured);
       }
     } catch (error) {
       if (error?.name === 'AbortError') throw error;
