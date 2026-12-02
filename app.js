@@ -202,7 +202,9 @@
     </article>`).join(''):'<div class="empty">No recipes match.</div>';
   }
 
+  let importDraft=null;
   function openRecipeForm(recipe=null){
+    importDraft=null;
     const f=document.getElementById('recipeForm'); f.reset();
     f.elements.id.value=recipe?.id||''; f.elements.name.value=recipe?.name||''; f.elements.createdBy.value=recipe?.createdBy||'';
     f.elements.prepMinutes.value=recipe?.prepMinutes||0; f.elements.cookMinutes.value=recipe?.cookMinutes||0; f.elements.servings.value=recipe?.servings||'';
@@ -214,6 +216,7 @@
     const submit=form.querySelector('[type="submit"]'), previousLabel=submit?.textContent||'Save recipe';
     form.dataset.saving='true';
     if(submit){submit.disabled=true;submit.textContent='Saving recipe & zine…';}
+    const draft=importDraft?.url===form.elements.url.value.trim()?importDraft:null;
     const notice=document.getElementById('recipeZineFieldStatus');
     const oldKitchen=localStorage.getItem(STORAGE_KEY);
     const oldZinesRaw=localStorage.getItem('pantry-raccoon:recipe-zines:v1');
@@ -242,10 +245,11 @@
           ?newPath :newPath.startsWith('assets/')?'/'+newPath:'/assets/'+newPath;
       }
 
-      const recipe={...(existing||{}),id,name:form.elements.name.value.trim(),createdBy:form.elements.createdBy.value.trim(),category:existing?.category||'Dinner',
+      const recipe={...(existing||{}),id,name:form.elements.name.value.trim(),createdBy:form.elements.createdBy.value.trim(),category:existing?.category||draft?.category||'Dinner',
         prepMinutes:Number(form.elements.prepMinutes.value)||0,cookMinutes:Number(form.elements.cookMinutes.value)||0,servings:form.elements.servings.value.trim(),url:form.elements.url.value.trim(),
         ingredients:lines(form.elements.ingredients.value),instructions:lines(form.elements.instructions.value),notes:form.elements.notes.value.trim(),updatedAt:new Date().toISOString(),createdAt:existing?.createdAt||new Date().toISOString()};
-      recipe.totalMinutes=recipe.prepMinutes+recipe.cookMinutes||existing?.totalMinutes||0;
+      recipe.totalMinutes=recipe.prepMinutes+recipe.cookMinutes||draft?.totalMinutes||existing?.totalMinutes||0;
+      if(draft?.imageUrl)recipe.sourceImageUrl=draft.imageUrl;
       state.recipes=[recipe,...state.recipes.filter(r=>r.id!==recipe.id)];
       save();
       if(nextZine!==previousZine){
@@ -295,11 +299,30 @@
     try{
       const response=await fetch(`/api/recipe-context?url=${encodeURIComponent(url.href)}`,{cache:'no-store'}), data=await response.json().catch(()=>({}));
       if(!response.ok) throw new Error(data.error||'Recipe import failed.');
-      const existing=state.recipes.find(r=>r.url===data.sourceUrl||r.url===url.href);
-      const recipe={...(existing||{}),id:existing?.id||uid(),name:data.name||url.hostname,createdBy:existing?.createdBy||'',category:form.elements.category.value||'Dinner',prepMinutes:Number(data.prepMinutes)||0,cookMinutes:Number(data.cookMinutes)||0,totalMinutes:Number(data.totalMinutes)||Number(data.prepMinutes||0)+Number(data.cookMinutes||0),servings:data.servings||'',ingredients:Array.isArray(data.ingredients)?data.ingredients:[],instructions:Array.isArray(data.instructions)?data.instructions:[],sourceImageUrl:data.imageUrl||'',url:data.sourceUrl||url.href,notes:existing?.notes||'',createdAt:existing?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};
-      state.recipes=[recipe,...state.recipes.filter(r=>r.id!==recipe.id)]; save(); input.value=''; renderRecipes(); renderPlan(); renderGrocery(); status.textContent=`Saved ${recipe.name} with ${recipe.ingredients.length} ingredients.`; toast('Recipe created from URL.',recipe.name);
+      if(!Array.isArray(data.ingredients)||!data.ingredients.some(Boolean)||
+         !Array.isArray(data.instructions)||!data.instructions.some(Boolean)){
+        throw new Error('PanCoon could not find both ingredients and directions. You can add this recipe manually.');
+      }
+      const sourceUrl=data.sourceUrl||url.href;
+      const existing=state.recipes.find(r=>r.url===sourceUrl||r.url===url.href);
+      if(document.getElementById('recipeDialog').open){
+        status.textContent='Close the recipe editor, then try importing again.';
+        return;
+      }
+      openRecipeForm(existing);
+      const editor=document.getElementById('recipeForm');
+      importDraft={url:sourceUrl,category:form.elements.category.value,imageUrl:data.imageUrl,totalMinutes:Number(data.totalMinutes)||0};
+      editor.elements.url.value=sourceUrl;
+      if(!editor.elements.name.value.trim())editor.elements.name.value=data.name||url.hostname;
+      if(!editor.elements.ingredients.value.trim())editor.elements.ingredients.value=data.ingredients.join('\n');
+      if(!editor.elements.instructions.value.trim())editor.elements.instructions.value=data.instructions.join('\n');
+      if(!Number(editor.elements.prepMinutes.value))editor.elements.prepMinutes.value=Number(data.prepMinutes)||0;
+      if(!Number(editor.elements.cookMinutes.value))editor.elements.cookMinutes.value=Number(data.cookMinutes)||0;
+      if(!editor.elements.servings.value.trim())editor.elements.servings.value=data.servings||'';
+      editor.dispatchEvent(new CustomEvent('pancoon:recipe-preview',{detail:data}));
+      status.textContent='Review the imported recipe, then choose Save recipe.';
     }catch(error){status.textContent=error.message||'The recipe site could not be read.';toast('Recipe import failed.',status.textContent);}
-    finally{button.disabled=false;button.textContent='Create recipe from URL';}
+    finally{button.disabled=false;button.textContent='Import recipe';}
   }
 
   function statusLabel(v){ return STATUS_OPTIONS.find(x=>x.value===v)?.label||v; }
@@ -508,6 +531,10 @@
       if(event.target.matches('[data-grocery-check]')){const r=review(),key=event.target.dataset.groceryCheck;if(event.target.checked)r[key]=true;else delete r[key];save();renderGrocery();}
     });
 
+    document.getElementById('recipeForm').addEventListener('pancoon:recipe-preview',e=>{
+      const data=e.detail;
+      importDraft={...importDraft,url:data.sourceUrl||e.target.elements.url.value.trim(),imageUrl:data.imageUrl,totalMinutes:Number(data.totalMinutes)||0};
+    });
     document.getElementById('recipeForm').addEventListener('submit',e=>{e.preventDefault();saveRecipeForm(e.currentTarget);});
     document.getElementById('recipeImportForm').addEventListener('submit',e=>{e.preventDefault();importRecipe(e.currentTarget);});
     document.getElementById('recipeSearch').addEventListener('input',renderRecipes);

@@ -44,7 +44,7 @@
     const hint = document.createElement('small');
     hint.className = 'recipe-url-save-hint';
     hint.style.cssText = 'display:block;margin-top:6px;color:var(--muted);font-weight:600;line-height:1.4';
-    hint.textContent = 'Paste a recipe link and hit Save. PanCoon will pull the recipe name, ingredients, directions, times, and servings for you.';
+    hint.textContent = 'Paste a recipe link and choose Save recipe to load a preview. Review it before saving.';
     label.appendChild(hint);
   }
 
@@ -80,7 +80,10 @@
     if (!response.ok) throw new Error(data.error || 'PanCoon could not read that recipe page.');
 
     const ingredients = Array.isArray(data.ingredients) ? data.ingredients.filter(Boolean) : [];
-    if (!ingredients.length) throw new Error('I found the page, but could not find a readable ingredient list.');
+    if (!ingredients.length || !Array.isArray(data.instructions) || !data.instructions.some(Boolean)) {
+      throw new Error('PanCoon could not find both ingredients and directions. You can enter them manually.');
+    }
+    if (!form.closest('dialog').open || validRecipeUrl(form.elements.url.value)?.href !== url.href) return;
 
     if (!form.elements.name.value.trim()) {
       form.elements.name.value = data.name || url.hostname.replace(/^www\./, '');
@@ -142,12 +145,13 @@
 
     try {
       const data = await fillFromUrl(form, url);
-      showToast('Recipe details found.', `${data.ingredients.length} ingredients pulled in. Saving now…`);
-      setBusy(form, false);
-      form.requestSubmit(form.querySelector('button[type="submit"]'));
+      if (!data) return;
+      form.dispatchEvent(new CustomEvent('pancoon:recipe-preview', { detail: data }));
+      showToast('Recipe ready to review.', 'Choose Save recipe when you’re ready.');
     } catch (error) {
-      setBusy(form, false);
       showToast('Recipe import failed.', error.message || 'That site would not give PanCoon a readable recipe card.');
+    } finally {
+      setBusy(form, false);
     }
   }
 
@@ -159,6 +163,16 @@
     // had a chance to read the URL. We validate manually so URL-only saves work.
     form.noValidate = true;
     addUrlHint(form);
+    const photo = form.querySelector('[data-recipe-import-preview]');
+    form.addEventListener('reset', () => {
+      photo.hidden = true;
+      photo.removeAttribute('src');
+    });
+    form.addEventListener('pancoon:recipe-preview', event => {
+      photo.hidden = !event.detail.imageUrl;
+      if (event.detail.imageUrl) photo.src = event.detail.imageUrl;
+    });
+    photo.addEventListener('error', () => { photo.hidden = true; });
 
     form.elements.name?.addEventListener('input', () => form.elements.name.setCustomValidity(''));
     form.elements.ingredients?.addEventListener('input', () => form.elements.ingredients.setCustomValidity(''));
