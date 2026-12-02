@@ -314,13 +314,16 @@
       importDraft={url:sourceUrl,category:form.elements.category.value,imageUrl:data.imageUrl,totalMinutes:Number(data.totalMinutes)||0};
       editor.elements.url.value=sourceUrl;
       if(!editor.elements.name.value.trim())editor.elements.name.value=data.name||url.hostname;
-      if(!editor.elements.ingredients.value.trim())editor.elements.ingredients.value=data.ingredients.join('\n');
+      editor.elements.ingredients.value=data.ingredients.join('\n');
       if(!editor.elements.instructions.value.trim())editor.elements.instructions.value=data.instructions.join('\n');
       if(!Number(editor.elements.prepMinutes.value))editor.elements.prepMinutes.value=Number(data.prepMinutes)||0;
       if(!Number(editor.elements.cookMinutes.value))editor.elements.cookMinutes.value=Number(data.cookMinutes)||0;
       if(!editor.elements.servings.value.trim())editor.elements.servings.value=data.servings||'';
       editor.dispatchEvent(new CustomEvent('pancoon:recipe-preview',{detail:data}));
-      status.textContent='Review the imported recipe, then choose Save recipe.';
+      if(existing)document.getElementById('recipeDialogTitle').textContent=`Review updated ingredients for ${existing.name}`;
+      status.textContent=existing
+        ?'Review the replacement ingredient list. Save recipe to update the existing card.'
+        :'Review the imported recipe, then choose Save recipe.';
     }catch(error){status.textContent=error.message||'The recipe site could not be read.';toast('Recipe import failed.',status.textContent);}
     finally{button.disabled=false;button.textContent='Import recipe';}
   }
