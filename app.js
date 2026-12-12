@@ -434,7 +434,7 @@
       const dates=viewedWeekDates(),rows=[];
       for(const date of dates){
         const day=dateKey(date),enabled=mealsForDay(date);
-        for(const kind of ['lunch','dinner']){
+        for(const kind of ['breakfast','lunch','dinner']){
           const slot=state.plan[day+':'+kind]||{};
           const choice=enabled.includes(kind)?(slot.choice||''):'';
           const recipe=recipeForChoice(choice),special=specialForChoice(choice);

@@ -371,7 +371,7 @@
       </label>
       <label>Upload a zine from your device
         <input name="zineUpload" type="file" accept="image/png,image/jpeg,image/webp">
-        <small>PNG, JPEG or WebP, up to 15 MB. Saved privately in this browser, attached only to your recipe. It does not automatically sync between devices.</small>
+        <small>PNG, JPEG or WebP, up to 15 MB. Uploads sync privately with members of your connected kitchen. In local mode, images stay on this device. Check Settings for sync status.</small>
       </label>
       <label class="zine-remove-label"><input name="zineRemove" type="checkbox"> Remove existing zine</label>
       <div class="zine-field-thumb" id="recipeZineFieldPreview" hidden></div>
@@ -393,7 +393,7 @@
     const status = document.getElementById('recipeZineFieldStatus');
     if (status) status.textContent = local
       ? 'This recipe already has a zine stored in this browser. Choose a new image to replace it.'
-      : current ? 'An existing zine URL is attached. Upload an image to replace it.' : 'No zine attached yet.';
+      : current.startsWith('pancoon-shared://') ? 'Shared with your kitchen. Upload a new image to replace it.' : current ? 'An existing zine URL is attached. Upload an image to replace it.' : 'No zine attached yet.';
     const preview = document.getElementById('recipeZineFieldPreview');
     if (preview) {
       preview.hidden = !current;

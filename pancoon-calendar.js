@@ -2,20 +2,27 @@
   'use strict';
   // Browser-only OAuth: Google access tokens are NEVER written to localStorage.
   const KEY='pancoon:calendar-settings:v1';
-  const DEFAULTS={clientId:'',calendarId:'',dinnerHour:17,lunchHour:11,timeZone:'America/Chicago'};
+  const DEFAULTS={clientId:'',calendarId:'',breakfastHour:9,dinnerHour:17,lunchHour:11,timeZone:'America/Chicago'};
   const SCOPES='https://www.googleapis.com/auth/calendar.events';
   const apiBase='https://www.googleapis.com/calendar/v3/calendars/';
   const specials={'special:out':'Go out to Eat','special:leftovers':'Leftovers',
     'special:freezer':'Freezer / Heat & Eat'};
   const ui=id=>document.getElementById(id);
   const isOwner=()=>Boolean(window.PanCoonAccess?.status?.().isOwner);
-  let accessToken='',expiresAt=0,tokenClient=null,tokenClientId='',gisPromise=null,
+  let authorizedCalendar='',accessToken='',expiresAt=0,tokenClient=null,tokenClientId='',gisPromise=null,
       busy=false,auto=false,autoTimer=null;
   const config=()=>{
-    try{return {...DEFAULTS,...JSON.parse(localStorage.getItem(KEY)||'{}')};}
-    catch(_){return {...DEFAULTS};}
+    let cfg={...DEFAULTS};
+    try{Object.assign(cfg,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(_){}
+    if(isOwner()){
+      try{
+        const target=JSON.parse(localStorage.getItem('pancoon:settings:v1')||'{}').familyCalendarId;
+        if(typeof target==='string' && target.trim())cfg.calendarId=target.trim();
+      }catch(_){}
+    }
+    return cfg;
   };
-  const authorized=()=>Boolean(accessToken && Date.now() < expiresAt-60000);
+  const authorized=()=>Boolean(authorizedCalendar===config().calendarId && accessToken && Date.now() < expiresAt-60000);
   const recipeLink=(id,zine=false)=>{
     const link=new URL(location.origin+location.pathname);
     link.searchParams.set(zine?'zine':'recipe',id);
@@ -30,6 +37,8 @@
   }
   function refresh(){
     const cfg=config(),ready=Boolean(cfg.clientId && cfg.calendarId);
+    const destination=ui('pancoonCalendarTarget');
+    if(destination)destination.textContent=cfg.calendarId?'Publishing to '+cfg.calendarId:'Choose a calendar below.';
     const connect=ui('pancoonCalendarConnect');
     if(connect){connect.disabled=!ready||busy;connect.textContent=authorized()?'Reconnect Google':'Connect Google';}
     const publish=ui('pancoonCalendarPublish');
@@ -51,9 +60,10 @@
     try{
       const week=snapshot();
       const planned=week.rows.filter(x=>x.choice&&x.choice!=='special:undecided');
+      const breakfasts=planned.filter(x=>x.kind==='breakfast').length;
       const dinners=planned.filter(x=>x.kind==='dinner').length;
       const lunches=planned.filter(x=>x.kind==='lunch').length;
-      node.textContent=week.startDate+' through '+week.endDate+': '+dinners+' dinner(s), '+lunches+' lunch(es) planned.';
+      node.textContent=week.startDate+' through '+week.endDate+': '+breakfasts+' breakfast(s), '+dinners+' dinner(s), '+lunches+' lunch(es) planned.';
     }catch(e){node.textContent='Waiting for meal planner…';}
   }
   function loadGis(){
@@ -80,13 +90,14 @@
       loadGis().catch(error=>tell(error.message,true));return;
     }
     try{
-      if(!tokenClient||tokenClientId!==cfg.clientId){
+      if(!tokenClient||tokenClientId!==cfg.clientId||authorizedCalendar!==cfg.calendarId){
         tokenClient=window.google.accounts.oauth2.initTokenClient({
           client_id:cfg.clientId,scope:SCOPES,
           callback:response=>{
             if(!response?.access_token){
               tell('Google authorization failed: '+(response?.error||'no token received'),true);return;
             }
+            authorizedCalendar=cfg.calendarId;
             accessToken=response.access_token;
             expiresAt=Date.now()+Number(response.expires_in||3300)*1000;
             tell('Google connected! Choose Publish this week.');
@@ -117,18 +128,19 @@
     return 'pancoon'+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
   }
   function buildEvent(row,id,cfg){
-    const dinner=row.kind==='dinner',hour=dinner?cfg.dinnerHour:cfg.lunchHour;
+    const dinner=row.kind==='dinner',breakfast=row.kind==='breakfast';
+    const hour=breakfast?cfg.breakfastHour:dinner?cfg.dinnerHour:cfg.lunchHour;
     const start=row.date+'T'+String(hour).padStart(2,'0')+':00:00';
     const end=row.date+'T'+String(hour).padStart(2,'0')+':30:00';
     const name=row.name||specials[row.choice]||'Meal planned';
-    const nameKind=dinner?'Dinner':'Lunch';
+    const nameKind=breakfast?'Breakfast':dinner?'Dinner':'Lunch';
     const details=[nameKind+': '+name,
       'Cooking: '+(row.cook&&row.cook!=='Unassigned'?row.cook:'Unassigned'),'',
       'Open recipe in PanCoon: '+(row.recipeId?recipeLink(row.recipeId):planLink())];
     if(row.recipeId&&row.hasZine)
       details.push('Open or print zine in PanCoon: '+recipeLink(row.recipeId,true));
     details.push('','Managed by PanCoon. Change meals in the PanCoon planner.');
-    return {id,summary:(dinner?'🍽️ Dinner: ':'🥪 Lunch: ')+name,
+    return {id,summary:(breakfast?'🥞 Breakfast: ':dinner?'🍽️ Dinner: ':'🥪 Lunch: ')+name,
       description:details.join('\n'),
       start:{dateTime:start,timeZone:cfg.timeZone},
       end:{dateTime:end,timeZone:cfg.timeZone},
@@ -196,6 +208,7 @@
     if(!isOwner())return;
     const clientId=ui('pancoonCalendarClientId').value.trim();
     const calendarId=ui('pancoonCalendarId').value.trim();
+    const breakfastHour=Number(ui('pancoonCalendarBreakfastHour').value.slice(0,2));
     const dinnerHour=Number(ui('pancoonCalendarDinnerHour').value.slice(0,2));
     const lunchHour=Number(ui('pancoonCalendarLunchHour').value.slice(0,2));
     if(clientId&&!/^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId)){
@@ -204,14 +217,15 @@
     if(!calendarId||!clientId){
       tell('Both the OAuth Client ID and editable Google Calendar ID are required.',true);return;
     }
-    if(!ui('pancoonCalendarDinnerHour').value.endsWith(':00')||
+    if(!ui('pancoonCalendarBreakfastHour').value.endsWith(':00')||breakfastHour<0||breakfastHour>23||
+       !ui('pancoonCalendarDinnerHour').value.endsWith(':00')||
        !ui('pancoonCalendarLunchHour').value.endsWith(':00')||
        !Number.isInteger(dinnerHour)||dinnerHour>23||dinnerHour<0||
        !Number.isInteger(lunchHour)||lunchHour>23||lunchHour<0){
       tell('Select a valid start time.',true);return;
     }
     const prior=config();
-    localStorage.setItem(KEY,JSON.stringify({clientId,calendarId,dinnerHour,lunchHour,timeZone:'America/Chicago'}));
+    localStorage.setItem(KEY,JSON.stringify({clientId,calendarId,breakfastHour,dinnerHour,lunchHour,timeZone:'America/Chicago'}));
     if(prior.clientId!==clientId||prior.calendarId!==calendarId){
       accessToken='';expiresAt=0;tokenClient=null;tokenClientId='';auto=false;
       ui('pancoonCalendarAuto').checked=false;
@@ -230,7 +244,7 @@
       auto=false;clearTimeout(autoTimer);
       return;
     }
-    if(existing)return;
+    if(existing){refresh();preview();return;}
     const style=document.createElement('style');
     style.id='pancoonCalendarStyles';
     style.textContent='.pancoon-calendar{margin-top:20px;padding:22px;border:1px solid var(--line,#e5dbd6);border-radius:18px;background:var(--card,#fff)}'+
@@ -250,7 +264,8 @@
     card.setAttribute('aria-label','PanCoon Google Calendar publishing');
     card.innerHTML='<p class="eyebrow">Owner controls · Family calendar</p>'+
       '<h3>🗓️ Publish meals to Google Calendar</h3>'+
-      '<p>Only the household owner sees these controls. Select a week in Meal Plan first, then publish it here. Dinner defaults to 5 PM and lunch to 11 AM. Re-publishing updates existing appointments.</p>'+
+      '<p>Only the household owner sees these controls. Select a week in Meal Plan first, then publish it here. Defaults are 9 AM for breakfast, 11 AM for lunch and 5 PM for dinner. Re-publishing updates existing appointments.</p>'+
+      '<strong id="pancoonCalendarTarget" style="overflow-wrap:anywhere"></strong>'+
       '<p id="pancoonCalendarPreview" class="hint"></p>'+
       '<div class="calendar-actions"><button type="button" class="secondary" id="pancoonCalendarConnect">Connect Google</button>'+
       '<button type="button" class="primary" id="pancoonCalendarPublish">Publish this week</button></div>'+
@@ -266,6 +281,7 @@
       '<div class="calendar-settings">'+
       '<label>Google OAuth Web Client ID<input id="pancoonCalendarClientId" type="text" autocomplete="off" placeholder="12345-abc.apps.googleusercontent.com"></label>'+
       '<label>Google Calendar ID / email<input id="pancoonCalendarId" type="text" autocomplete="off" placeholder="Family Calendar address"></label>'+
+      '<label>Breakfast time<input id="pancoonCalendarBreakfastHour" type="time" step="3600"></label>'+
       '<label>Dinner time<input id="pancoonCalendarDinnerHour" type="time" step="3600"></label>'+
       '<label>Lunch time<input id="pancoonCalendarLunchHour" type="time" step="3600"></label></div>'+
       '<button type="button" class="secondary" id="pancoonCalendarSave">Save calendar settings</button>'+
@@ -278,6 +294,9 @@
     const cfg=config();
     ui('pancoonCalendarClientId').value=cfg.clientId;
     ui('pancoonCalendarId').value=cfg.calendarId;
+    const familyTarget=JSON.parse(localStorage.getItem('pancoon:settings:v1')||'{}').familyCalendarId;
+    ui('pancoonCalendarId').readOnly=Boolean(familyTarget);
+    ui('pancoonCalendarBreakfastHour').value=String(cfg.breakfastHour).padStart(2,'0')+':00';
     ui('pancoonCalendarDinnerHour').value=String(cfg.dinnerHour).padStart(2,'0')+':00';
     ui('pancoonCalendarLunchHour').value=String(cfg.lunchHour).padStart(2,'0')+':00';
     if(!cfg.clientId||!cfg.calendarId)ui('pancoonCalendarSetup').open=true;
@@ -295,6 +314,15 @@
   }
   window.addEventListener('pancoon:access-changed',start);
   window.addEventListener('pancoon:settings-rendered',start);
+  window.addEventListener('pancoon:settings-changed',()=>{
+    if(!isOwner())return;
+    const field=ui('pancoonCalendarId');
+    if(field){
+      field.value=config().calendarId;
+      field.readOnly=Boolean(JSON.parse(localStorage.getItem('pancoon:settings:v1')||'{}').familyCalendarId);
+    }
+    preview();refresh();
+  });
   window.addEventListener('pancoon:week-changed',preview);
   window.addEventListener('pancoon:cloud-refresh',preview);
   window.addEventListener('pancoon:plan-updated',()=>{

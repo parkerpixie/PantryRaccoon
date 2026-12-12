@@ -49,7 +49,7 @@
   }
 
   function save(settings) {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalize({...settings, setupComplete:true})));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'), ...normalize({...settings, setupComplete:true})}));
     window.dispatchEvent(new Event('pancoon:settings-changed'));
     renderSettings();
   }
@@ -123,7 +123,7 @@
       '<button class="secondary" type="button" id="pancoonRestartSetup">Walk through setup again</button></div>' +
       '</form></article>' +
       '<article class="card pancoon-settings-card"><h3>Keep a copy of your kitchen</h3>' +
-      '<p>Your recipes, meal plans, and inventory are currently stored in this browser. A JSON backup saves your records and zine references, but <strong>not the artwork image files</strong>.</p>' +
+      '<p>Connected kitchens sync recipes, plans, inventory and uploaded zines with household members. A JSON backup saves your records and zine references, but <strong>not the artwork image files</strong>.</p>' +
       '<div class="button-row"><button class="secondary" id="pancoonExportBackup" type="button">Download kitchen JSON</button>' +
       '<button class="secondary" id="pancoonArtArchive" type="button">Download kitchen + artwork ZIP</button>' +
       '<button class="secondary" id="pancoonImportBackup" type="button">Restore JSON backup</button></div>' +
@@ -140,7 +140,7 @@
 
   function settingsSubmit(event) {
     event.preventDefault();
-    const form = event.currentTarget;
+    const form = event.target;
     const config = load();
     config.weekStart = safeDay(form.elements.weekStart.value, 0);
     config.planningDay = safeDay(form.elements.planningDay.value, 6);
@@ -279,6 +279,19 @@
     dialog.setAttribute('aria-labelledby', 'pancoonSetupTitle');
     document.body.appendChild(dialog);
     renderSettings();
+    window.addEventListener('pancoon:settings-changed', () => {
+      // A cloud refresh can arrive after the initial settings form was drawn.
+      const form = document.getElementById('pancoonSettingsForm');
+      if (!form) return;
+      const config = load();
+      form.elements.weekStart.value = config.weekStart;
+      form.elements.planningDay.value = config.planningDay;
+      form.elements.members.value = config.members.join('\n');
+      form.querySelectorAll('[name="defaultMeals"]').forEach(box => {
+        box.checked = config.meals.includes(box.value);
+      });
+      form.querySelector('.pancoon-day-list').innerHTML = dayRows(config);
+    });
     // If the cloud module did not start, show an actionable error rather than an empty space.
     window.addEventListener('load', () => {
       setTimeout(() => {
