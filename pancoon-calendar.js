@@ -161,8 +161,23 @@
     tell('Publishing the selected week to Google Calendar…');
     try{
       for(const row of week.rows){
-        const id=await idFor(cfg.calendarId,row);
-        const current=await request(cfg.calendarId,'/'+id);
+        const slotId=await idFor(cfg.calendarId,row);
+        let id=slotId;
+        let current=await request(cfg.calendarId,'/'+id);
+        // Events created by another publisher can have Google-assigned IDs.
+        // Require the slot marker on the event before adopting a household mapping.
+        if(current.missing){
+          const imported=JSON.parse(localStorage.getItem('pancoon:settings:v1')||'{}').calendarImports?.[slotId];
+          if(typeof imported==='string' && /^[a-v0-9]{5,1024}$/.test(imported)){
+            const candidate=await request(cfg.calendarId,'/'+imported);
+            if(!candidate.missing && candidate.status!=='cancelled'){
+              if(!candidate.description?.split('\n').includes('PanCoon slot: '+slotId))
+                throw Error('Cannot verify the linked calendar event for '+row.date+' '+row.kind);
+              current=candidate;
+              id=imported;
+            }
+          }
+        }
         const isPlanned=Boolean(row.choice&&row.choice!=='special:undecided');
         if(!isPlanned){
           if(!current.missing){await request(cfg.calendarId,'/'+id,'DELETE');removed++;}
@@ -170,6 +185,7 @@
           continue;
         }
         const next=buildEvent(row,id,cfg);
+        if(id!==slotId)next.description+='\nPanCoon slot: '+slotId;
         if(current.missing){
           try{await request(cfg.calendarId,'','POST',next);created++;}
           catch(error){
