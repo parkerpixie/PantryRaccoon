@@ -453,10 +453,33 @@
     const zineId=params.get('zine'),recipeId=params.get('recipe'),target=zineId||recipeId;
     if(!target||target.length>250)return;
     const recipe=state.recipes.find(r=>r.id===target);
-    if(!recipe)return; // Household data may still be loading.
+    if(zineId){
+      // A cached recipe can arrive before its artwork or the deferred viewer.
+      // Keep the request pending until the zine itself opens.
+      const notice=document.getElementById('linkedZineStatus');
+      if(notice && (location.hash!=='#recipes' || document.getElementById('recipeViewDialog').open)){
+        notice.remove();
+        linkedRecipeOpened=true;
+        return;
+      }
+      if(!notice)route('recipes');
+      if(recipe && window.PanCoonZineViewer?.open(zineId)){
+        linkedRecipeOpened=true;
+        notice?.remove();
+        return;
+      }
+      const status=notice||document.createElement('p');
+      status.id='linkedZineStatus';
+      status.setAttribute('role','status');
+      status.textContent=window.PanCoonAccess?.status().connected
+        ? 'This zine is unavailable in the current kitchen.'
+        : 'Waiting for the printable zine. Check that you’re connected to your shared kitchen.';
+      if(!notice)document.getElementById('recipeShelf').before(status);
+      return;
+    }
+    if(!recipe)return;
     linkedRecipeOpened=true;
     route('recipes');
-    if(zineId&&window.PanCoonZineViewer?.open(zineId))return;
     viewRecipe(recipe);
   }
 
@@ -474,6 +497,8 @@
     initializeKitchen(); inventoryFormOptions(); renderPlan();renderRecipes();renderAllInventory();renderGrocery();route((location.hash||'#plan').slice(1));
     window.addEventListener('pancoon:cloud-connected',openLinkedRecipe);
     window.addEventListener('pancoon:cloud-refresh',openLinkedRecipe);
+    window.addEventListener('pancoon:zine-changed',openLinkedRecipe);
+    if(document.readyState!=='complete')window.addEventListener('DOMContentLoaded',openLinkedRecipe,{once:true});
     setTimeout(openLinkedRecipe,0);
     window.addEventListener('pancoon:settings-changed',()=>{renderPlan();renderGrocery();route((location.hash||'#plan').slice(1));});
 
