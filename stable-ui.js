@@ -579,6 +579,7 @@
       }
     });
 
+    window.addEventListener('pancoon:shelf-rendered', decorateRecipeCards);
     window.addEventListener('pancoon:zine-changed', () => { decorateRecipeCards(); updateTonight(); });
     window.addEventListener('pancoon:cloud-refresh', () => { refreshInventoryEnhancements(); updateTonight(); decorateRecipeCards(); });
     window.addEventListener('pancoon:cloud-connected', () => { const art=document.querySelector('.tonight-art'); if(art)delete art.dataset.zineSource; updateTonight(); });
