@@ -160,7 +160,7 @@
       return;
     }
 
-    const special = SPECIALS[slot.choice] || ['Dinner is planned',''];
+    const special = slot.choice.startsWith('custom:') ? [slot.choice.slice(7),'Custom meal'] : SPECIALS[slot.choice] || ['Dinner is planned',''];
     name.textContent = special[0];
     cook.textContent = slot.cook && !['Nobody','Unassigned'].includes(slot.cook)
       ? `${slot.cook} is handling dinner tonight.`
@@ -601,3 +601,4 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else start();
 })();
+

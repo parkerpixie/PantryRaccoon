@@ -63,3 +63,23 @@ dialog{border:0;background:transparent;padding:18px;width:min(850px,calc(100% - 
 .ratings button:hover{background:#fff1d0;border-radius:8px}
 .planned-meal:has(.ratings[open]){flex-wrap:wrap;grid-template-columns:1fr}
 @media(max-width:550px){#mealPicker .dialog-card{padding:14px}.recipe-filters select{font-size:16px;padding:7px}.recipe-card-copy{min-width:0}}
+
+#recipeShelf.compact{grid-template-columns:1fr;gap:8px}
+#recipeShelf.compact .recipe-card{display:flex;align-items:start}
+#recipeShelf.compact .recipe-card-image{width:clamp(64px,18vw,130px);height:100px;flex:none}
+#recipeShelf.compact .recipe-card-copy{padding:10px;flex:1}
+#mealPicker .meal-results img{width:46px;height:52px;object-fit:cover;border-radius:7px}
+#mealPicker .meal-results button span{flex:1}
+#mealPicker .meal-results{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr)}
+#mealPicker .recipe-filters select{max-width:100%}
+#mealPicker .real-life{display:flex;flex-wrap:wrap}
+#shelfFilters button,#mealPicker [data-shuffle]{background:var(--plum);color:white;border-radius:14px;padding:9px 12px}
+@media(max-width:600px){
+ #mealPicker{margin:auto auto 0;border-radius:22px 22px 0 0}
+ #mealPicker .dialog-card{overflow:auto;max-height:92dvh}
+ #mealPicker .meal-results{min-height:155px}
+ #mealPicker .recipe-filters label{font-size:13px;padding:6px}
+ #recipeSearch{font-size:16px}
+}
+.picker-options summary{cursor:pointer;padding:8px 0;font-weight:700;color:var(--plum)}
+#mealPicker [hidden],#shelfFilters [hidden]{display:none!important}

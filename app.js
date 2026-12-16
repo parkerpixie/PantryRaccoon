@@ -128,7 +128,7 @@
   }
 
   function recipeForChoice(choice){ return choice?.startsWith('recipe:') ? state.recipes.find(r=>r.id===choice.slice(7))||null : null; }
-  function specialForChoice(choice){ return SPECIALS.find(s=>s.id===choice)||null; }
+  function specialForChoice(choice){ if(choice?.startsWith('custom:'))return {name:choice.slice(7),note:'Custom meal'}; return SPECIALS.find(s=>s.id===choice)||null; }
   function voters(){
     return [...new Set(planSettings().members.map(name=>name.trim()))];
   }
@@ -168,21 +168,51 @@
   const minutes = r => Number(r.totalMinutes) || (Number(r.prepMinutes)||0)+(Number(r.cookMinutes)||0);
   const recoveryDays = r => Math.max(0, Math.ceil(30-(Date.now()-r.trashedAt)/86400000));
 
+  function recipeArt(){
+    try{return JSON.parse(localStorage.getItem('pantry-raccoon:recipe-zines:v1')||'{}')||{};}
+    catch{return {};}
+  }
+  function sampleMeals(list){
+    const copy=list.slice();
+    for(let i=0;i<Math.min(3,copy.length);i++){
+      const j=i+Math.floor(Math.random()*(copy.length-i));
+      [copy[i],copy[j]]=[copy[j],copy[i]];
+    }
+    return copy.slice(0,3);
+  }
   function matchingRecipes(root, query, status='active'){
     const words=query.toLowerCase().trim().split(/\s+/);
     const favorite=root.querySelector('[data-favorites]').checked;
     const limit=Number(root.querySelector('[data-time]').value);
     const byLikes=root.querySelector('[data-likes]').checked;
+    const mode=root.querySelector('[data-browse]')?.value;
+    const art=recipeArt(), last=new Map(), now=new Date(), today=dateKey(now);
+    now.setDate(now.getDate()-21);
+    const cutoff=dateKey(now);
+    for(const [slot,meal] of Object.entries(state.plan)){
+      const date=slot.slice(0,10),id=meal?.choice?.slice(7);
+      if(meal?.choice?.startsWith('recipe:') && date<=today && date>(last.get(id)||''))last.set(id,date);
+    }
     return state.recipes.filter(r=>{
+      if(mode==='recent' && !last.has(r.id))return false;
+      if(mode==='older' && last.get(r.id)>=cutoff)return false;
+      if(mode==='art' && !art[r.id] || mode==='missing' && art[r.id])return false;
+      if(mode?.startsWith?.('letter:') && !r.name.toUpperCase().startsWith(mode.slice(7)))return false;
       if(shelfStatus(r)!==status || (favorite&&!r.favorite))return false;
       if(limit && !(minutes(r)>0 && minutes(r)<=limit))return false;
       const fields=[r.name,r.createdBy,r.category,...(r.ingredients||[])].join(' ').toLowerCase();
       return words.every(word=>fields.includes(word));
-    }).sort((a,b)=>(byLikes?likes(b)-likes(a):0)||Number(!!b.favorite)-Number(!!a.favorite)||a.name.localeCompare(b.name));
+    }).sort((a,b)=>(byLikes?likes(b)-likes(a):0)||
+      (mode==='new' ? (Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0) :
+       mode==='recent' ? last.get(b.id).localeCompare(last.get(a.id)) : 0)||Number(!!b.favorite)-Number(!!a.favorite)||a.name.localeCompare(b.name));
   }
 
   function recipeFilters(){
-    return '<label><input type="checkbox" data-favorites> ★ Favorites</label>'+
+    return '<select aria-label="Browse recipes" data-browse><option value="">Browse all</option>'+
+      '<option value="new">Newest first</option><option value="recent">Recently planned</option>'+
+      '<option value="older">Not planned in 3 weeks</option><option value="art">Has zine</option><option value="missing">Needs zine</option>'+
+      '<optgroup label="Jump to letter">'+Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ',l=>'<option value="letter:'+l+'">'+l+'</option>').join('')+'</optgroup></select>'+
+      '<label><input type="checkbox" data-favorites> ★ Favorites</label>'+
       '<label><input type="checkbox" data-likes> Most 4–5★ votes first</label>'+
       '<select aria-label="Total time" data-time><option value="">Any time</option>'+
       [15,30,45,60].map(n=>'<option value="'+n+'">'+n+' min or less</option>').join('')+'</select>';
@@ -194,7 +224,7 @@
     return `<div class="recipe-controls" data-manage="${esc(r.id)}">
       ${status==='active'?`<button data-action="favorite" aria-pressed="${!!r.favorite}">${r.favorite?'★ Favorite':'☆ Favorite'}</button>`:''}
       <details><summary aria-label="Manage ${esc(r.name)}">••• Manage</summary>
-      ${status==='active'?'<button data-action="archive">Archive</button>':'<button data-action="restore">Restore to recipes</button>'}
+      ${status==='active'?'<button data-action="schedule">Add to plan</button><button data-action="duplicate">Duplicate</button><button data-action="archive">Archive</button>':'<button data-action="restore">Restore to recipes</button>'}
       ${status!=='trash'?'<button class="danger" data-action="trash">Delete…</button>':
         days?`<small>Permanent deletion available in ${days} day${days===1?'':'s'}.</small>`:
         '<button class="danger" data-action="purge">Delete forever…</button>'}
@@ -204,6 +234,35 @@
   function manageRecipe(id,action){
     const r=state.recipes.find(item=>item.id===id);
     if(!r)return;
+    if(action==='duplicate'){
+      openRecipeForm({...r,id:'',name:r.name+' (copy)'});
+      document.getElementById('recipeDialogTitle').textContent='Save a new copy';
+      return;
+    }
+    if(action==='schedule'){
+      const dialog=document.createElement('dialog');
+      dialog.innerHTML='<div class="dialog-card"><h2>'+esc(r.name)+'</h2><label>Date<input type="date" required></label><label>Meal<select></select></label><div class="button-row"><button class="primary">Add to plan</button><button class="secondary">Cancel</button></div></div>';
+      document.body.append(dialog);
+      const date=dialog.querySelector('input'), kind=dialog.querySelector('select');
+      date.value=selectedPlanDay||dateKey(new Date());
+      date.onchange=()=>{
+        const meals=date.value?mealsForDay(new Date(date.value+'T12:00:00')):[];
+        kind.innerHTML=meals.map(m=>'<option>'+esc(m)+'</option>').join('')||'<option value="">No meals enabled</option>';
+        dialog.querySelector('.primary').disabled=!meals.length;
+      };
+      date.onchange();
+      dialog.onclose=()=>dialog.remove();
+      dialog.querySelector('.secondary').onclick=()=>dialog.close();
+      dialog.querySelector('.primary').onclick=()=>{
+        if(!date.reportValidity()||!kind.value)return;
+        if(!state.recipes.some(item=>item.id===id && shelfStatus(item)==='active'))return dialog.close();
+        const old=state.plan[date.value+':'+kind.value];
+        if(old?.choice&&!confirm('Replace the planned '+kind.value+' on '+date.value+'?'))return;
+        changePlan({dataset:{planChoice:date.value,planKind:kind.value},value:'recipe:'+id},'choice');
+        dialog.close();toast('Added to '+kind.value,date.value);
+      };
+      dialog.showModal();return;
+    }
     const slots=Object.entries(state.plan).filter(([,slot])=>slot?.choice==='recipe:'+id);
     const upcoming=slots.filter(([key])=>key.slice(0,10)>=dateKey(new Date())).map(([key])=>key.replace(':',' ')).sort();
     const warning=upcoming.length?'\nScheduled meals will stay on the plan: '+upcoming.join(', '):'';
@@ -249,9 +308,17 @@
     search.placeholder='Search names or ingredients…';
     search.setAttribute('aria-label','Search recipes by name or ingredient');
     document.getElementById('recipeShelf').insertAdjacentHTML('beforebegin',
-      '<div class="recipe-filters" id="shelfFilters"><select id="shelfStatus" aria-label="Recipe collection"><option value="active">All recipes</option><option value="archive">Archive</option><option value="trash">Trash</option></select>'+recipeFilters()+'</div>');
+      '<div class="recipe-filters" id="shelfFilters"><select id="shelfStatus" aria-label="Recipe collection"><option value="active">All recipes</option><option value="archive">Archive</option><option value="trash">Trash</option></select>'+recipeFilters()+'<button id="toggleList" aria-pressed="false">Compact list</button><button id="shuffleShelf">🎲 Surprise me</button><button id="allMatches" hidden>Show all matches</button></div>');
+    document.getElementById('allMatches').onclick=()=>renderRecipes();
+    const shelf=document.getElementById('recipeShelf');
+    document.getElementById('toggleList').onclick=e=>{
+      const active=shelf.classList.toggle('compact');
+      e.currentTarget.setAttribute('aria-pressed',String(active));
+      e.currentTarget.textContent=active?'Show grid':'Compact list';
+    };
+    document.getElementById('shuffleShelf').onclick=()=>renderRecipes(true);
     document.getElementById('shelfFilters').onchange=e=>{
-      if(e.target.id==='shelfStatus'){search.value='';document.querySelector('#shelfFilters [data-time]').value='';document.querySelector('#shelfFilters [data-favorites]').checked=false;}
+      if(e.target.id==='shelfStatus'){document.querySelector('#shelfFilters [data-browse]').value='';search.value='';document.querySelector('#shelfFilters [data-time]').value='';document.querySelector('#shelfFilters [data-favorites]').checked=false;}
       renderRecipes();
     };
     document.getElementById('recipeShelf').addEventListener('click',e=>{
@@ -269,19 +336,25 @@
     dialog.innerHTML=`<div class="dialog-card"><button class="dialog-close" aria-label="Close">×</button>
       <h2 id="pickerTitle"></h2>
       <input type="search" autofocus aria-label="Search recipes" placeholder="Try chicken, naan or dill…">
-      <div class="recipe-filters">${recipeFilters()}</div>
-      <div class="real-life">${[...SPECIALS,{name:'Clear meal',id:''}].map(s=>`<button data-choice="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>
+      <details class="picker-options"><summary>Filters &amp; sorting</summary><div class="recipe-filters">${recipeFilters()}</div></details>
+      <div class="real-life"><button data-reset hidden>All matches</button><button data-shuffle>🎲 Surprise me</button><button data-choice="custom:">Custom meal</button>${[...SPECIALS,{name:'Clear meal',id:''}].map(s=>`<button data-choice="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>
       <small role="status"></small><div class="meal-results"></div></div>`;
     document.body.append(dialog);
     const query=dialog.querySelector('input');
     let target,previous;
-    function showMatches(){
-      const list=matchingRecipes(dialog,query.value);
+    function showMatches(shuffle=false){
+      const matches=matchingRecipes(dialog,query.value),art=recipeArt();
+      const list=shuffle===true?sampleMeals(matches):matches;
+      dialog.querySelector('[data-reset]').hidden=shuffle!==true;
+      dialog.querySelector('[data-shuffle]').textContent=shuffle===true?'🎲 Shuffle again':'🎲 Surprise me';
+      dialog.querySelector('.meal-results').scrollTop=0;
       dialog.querySelector('[role=status]').textContent=list.length?list.length+' matching recipe'+(list.length===1?'':'s'):'No matches. Try another ingredient or clear a filter.';
       dialog.querySelector('.meal-results').innerHTML=list.map(r=>
-        `<button data-choice="recipe:${esc(r.id)}"><span>${r.favorite?'★ ':''}${esc(r.name)}<small>${score(r)}</small></span><small>${minutes(r)?minutes(r)+' min':''} ›</small></button>`).join('');
+        `<button data-choice="recipe:${esc(r.id)}">${art[r.id]||r.sourceImageUrl?`<img src="${esc(art[r.id]||r.sourceImageUrl)}" alt="" loading="lazy">`:''}<span>${r.favorite?'★ ':''}${esc(r.name)}<small>${score(r)}</small></span><small>${minutes(r)?minutes(r)+' min':''} ›</small></button>`).join('');
     }
     dialog.oninput=showMatches;
+    dialog.querySelector('[data-reset]').onclick=()=>showMatches();
+    dialog.querySelector('[data-shuffle]').onclick=()=>showMatches(true);
     dialog.querySelector('.dialog-close').onclick=()=>dialog.close();
     document.getElementById('mealPlan').addEventListener('click',e=>{
       const control=e.target.closest('[data-plan-choice]');
@@ -289,7 +362,8 @@
       target=control;
       previous=target.value;
       dialog.querySelector('h2').textContent='Choose '+target.dataset.planKind+' · '+target.dataset.planChoice;
-      query.value='';
+      dialog.querySelector('.picker-options').open=false;
+      query.value='';dialog.querySelector('[data-browse]').value='';
       dialog.querySelector('[data-time]').value='';
       dialog.querySelector('[data-favorites]').checked=false;
       dialog.querySelector('[data-likes]').checked=false;
@@ -299,7 +373,12 @@
       const option=e.target.closest('[data-choice]');
       if(!option)return;
       const {planChoice:day,planKind:kind}=target.dataset;
-      const choice=option.dataset.choice;
+      let choice=option.dataset.choice;
+      if(choice==='custom:'){
+        const name=prompt('What’s on the menu?')?.trim();
+        if(!name)return;
+        choice+=name;
+      }
       const current=state.plan[day+':'+kind]?.choice||'';
       const recipe=recipeForChoice(choice);
       if(current!==previous || (choice.startsWith('recipe:')&&(!recipe||shelfStatus(recipe)!=='active'))){
@@ -373,12 +452,17 @@
     document.querySelectorAll('#mealPlan [data-vote-id]').forEach(el=>{el.open=openVotes.has(el.dataset.voteId);});
     window.dispatchEvent(new Event('pancoon:week-changed'));
   }
-  function renderRecipes(){
+  function renderRecipes(shuffle=false){
     let zines={};
     try{zines=JSON.parse(localStorage.getItem('pantry-raccoon:recipe-zines:v1')||'{}')||{};}catch(_){}
     const q=(document.getElementById('recipeSearch')?.value||'').trim().toLowerCase();
     const openVotes=new Set(Array.from(document.querySelectorAll('#recipeShelf [data-vote-id][open]'),el=>el.dataset.voteId));
-    const list=matchingRecipes(document.getElementById('shelfFilters'),q,document.getElementById('shelfStatus').value);
+    let list=matchingRecipes(document.getElementById('shelfFilters'),q,document.getElementById('shelfStatus').value);
+    const dice=document.getElementById('shuffleShelf');
+    document.getElementById('allMatches').hidden=shuffle!==true;
+    dice.hidden=document.getElementById('shelfStatus').value!=='active';
+    if(shuffle===true)list=sampleMeals(list);
+    dice.textContent=shuffle===true?'🎲 Shuffle again':'🎲 Surprise me';
     document.getElementById('recipeShelf').innerHTML=list.length?list.map(r=>`<article class="recipe-card${zines[r.id]?' has-zine':''}">
       <div class="recipe-card-image">${(zines[r.id]||r.sourceImageUrl)?`<img src="${esc(zines[r.id]||r.sourceImageUrl)}" alt="${esc(r.name)} thumbnail" loading="lazy">`:'<span>🍲</span>'}</div>
       <div class="recipe-card-copy"><p class="eyebrow">${esc(r.category||'Recipe')}</p><h3>${esc(r.name)}</h3><p>${r.createdBy?`By ${esc(r.createdBy)} · `:''}${r.totalMinutes||'?'} min · ${(r.ingredients||[]).length} ingredients</p>
@@ -734,4 +818,5 @@
 
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();
+
 
