@@ -160,7 +160,7 @@
       return;
     }
 
-    const special = SPECIALS[slot.choice] || ['Dinner is planned',''];
+    const special = slot.choice.startsWith('custom:') ? [slot.choice.slice(7),'Custom meal'] : SPECIALS[slot.choice] || ['Dinner is planned',''];
     name.textContent = special[0];
     cook.textContent = slot.cook && !['Nobody','Unassigned'].includes(slot.cook)
       ? `${slot.cook} is handling dinner tonight.`
@@ -579,6 +579,7 @@
       }
     });
 
+    window.addEventListener('pancoon:shelf-rendered', decorateRecipeCards);
     window.addEventListener('pancoon:zine-changed', () => { decorateRecipeCards(); updateTonight(); });
     window.addEventListener('pancoon:cloud-refresh', () => { refreshInventoryEnhancements(); updateTonight(); decorateRecipeCards(); });
     window.addEventListener('pancoon:cloud-connected', () => { const art=document.querySelector('.tonight-art'); if(art)delete art.dataset.zineSource; updateTonight(); });
@@ -600,3 +601,4 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
   else start();
 })();
+

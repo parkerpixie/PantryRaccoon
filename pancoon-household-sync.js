@@ -68,7 +68,13 @@
   function flatLocal(){
     const result=new Map(), s=read(STATE,{});
     const add=(kind,id,val)=>{if(id!=null&&id!=='')result.set(encode(kind,String(id)),clone(val));};
-    for(const r of s.recipes||[])if(r?.id)add('recipes',r.id,r);
+    for(const r of s.recipes||[])if(r?.id){
+      // Independent rows let two people rate the same recipe concurrently.
+      const {ratings,...recipe}=r;
+      add('recipes',r.id,recipe);
+      for(const [name,stars] of Object.entries(ratings||{}))
+        add('settings','vote:'+JSON.stringify([r.id,name]),{recipeId:r.id,name,stars});
+    }
     for(const [key,v] of Object.entries(s.plan||{}))add('plan',key,v);
     for(const [kind,arr] of Object.entries(s.inventories||{}))
       for(const item of arr||[])if(item?.id)add('inventory',kind+':'+item.id,{kind,item});
@@ -94,7 +100,7 @@
     for(const [key,entry] of values){
       const val=entry.content;if(val===null||val===undefined)continue;
       let [kind,id]=JSON.parse(key);
-      if(kind==='recipes')result.recipes.push(val);
+      if(kind==='recipes')result.recipes.push({...val});
       else if(kind==='plan')result.plan[id]=val;
       else if(kind==='inventory'&&result.inventories[val.kind]&&val.item)result.inventories[val.kind].push(val.item);
       else if(kind==='groceryReview'||kind==='groceryDismissed')result[kind][id]=val;
@@ -103,6 +109,15 @@
       else if(kind==='settings'&&id==='inventory-notes')notes=val;
       else if(kind==='settings'&&id==='inventory-meta')meta=val;
       else if(kind==='zines')zines[id]=val;
+    }
+    const byId=new Map(result.recipes.map(r=>[r.id,r]));
+    for(const [key,entry] of values){
+      const [kind,id]=JSON.parse(key);
+      if(kind!=='settings'||!id.startsWith('vote:')||!entry.content)continue;
+      const {recipeId,name,stars}=entry.content;
+      const recipe=byId.get(recipeId);
+      if(recipe&&typeof name==='string'&&Number.isInteger(stars)&&stars>=1&&stars<=5)
+        recipe.ratings={...recipe.ratings,[name]:stars};
     }
     return {state:result,settings,notes,meta,zines};
   }
@@ -221,7 +236,16 @@
         loading=false;await push();loading=true;
         if(blocked)return;
       }
+      // Keep edits made while a refresh is in flight, including rapid star taps.
+      const priorRemote=remote;
       await fetchRemote();
+      const latest=flatLocal();
+      if([...new Set([...latest.keys(),...baseline.keys()])].some(k=>!equal(latest.get(k)??null,baseline.get(k)??null))){
+        remote=priorRemote;
+        loading=false;
+        queuePush();
+        return;
+      }
       applyCloud();
       notify('Kitchen synced across your devices.');
     }catch(error){notify('Could not refresh kitchen: '+error.message,true);}
